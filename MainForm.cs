@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -17,157 +20,216 @@ namespace D2PTGridInstaller
         const string ConfigName = "hero_grid_config.json";
         const string BackupName = "hero_grid_config_backup.json";
 
-        static readonly string[] Options = { "Most Played", "High Winrate", "D2PT Rating" };
+        readonly WebView2 ui = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(13, 15, 20) };
+        SiteForm site;                       // hidden window with the D2PT page
 
-        readonly ComboBox cbAccount = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 520 };
-        readonly Button btnBrowse = new Button { Text = "Указать папку вручную…", AutoSize = true };
-        readonly Button btnOpenCfg = new Button { Text = "Открыть папку cfg", AutoSize = true };
-        readonly RadioButton[] rbOptions = new RadioButton[Options.Length];
-        readonly Button btnAuto = new Button { Text = "Скачать и установить", AutoSize = true, Font = new Font(SystemFonts.DefaultFont, FontStyle.Bold) };
-        readonly Button btnRestore = new Button { Text = "Восстановить из бэкапа", AutoSize = true };
-        readonly Label lblStatus = new Label { AutoSize = true, ForeColor = Color.DarkBlue, Text = "Загрузка страницы…" };
-        readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
+        List<SteamAccount> accounts = new List<SteamAccount>();
+        readonly List<SteamAccount> manualAccounts = new List<SteamAccount>();
 
-        string pendingOption;            // option chosen when "Скачать и установить" was pressed
-        string manualCfgPath;            // folder chosen by hand
-        bool downloadSeen;
+        bool siteReady;
+        TaskCompletionSource<bool> downloadDone;   // set when a download from the site finishes
+        SteamAccount pendingAccount;
+        string pendingOption;
 
         public MainForm()
         {
-            Text = "D2PT Hero Grid Installer";
-            Width = 1200; Height = 850;
+            Text = "D2PT Hero Grid";
+            ClientSize = new Size(1000, 660);
+            MinimumSize = new Size(900, 600);
             StartPosition = FormStartPosition.CenterScreen;
-
-            var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, Padding = new Padding(8) };
-
-            var row1 = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            row1.Controls.Add(new Label { Text = "Аккаунт Steam:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
-            row1.Controls.Add(cbAccount);
-            row1.Controls.Add(btnBrowse);
-            row1.Controls.Add(btnOpenCfg);
-            top.Controls.Add(row1);
-
-            var row2 = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            row2.Controls.Add(new Label { Text = "Сетка:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
-            for (int i = 0; i < Options.Length; i++)
-            {
-                rbOptions[i] = new RadioButton { Text = Options[i], AutoSize = true, Checked = i == 0, Margin = new Padding(8, 5, 8, 3) };
-                row2.Controls.Add(rbOptions[i]);
-            }
-            row2.Controls.Add(btnAuto);
-            row2.Controls.Add(btnRestore);
-            top.Controls.Add(row2);
-
-            top.Controls.Add(new Label
-            {
-                AutoSize = true, ForeColor = Color.DimGray,
-                Text = "Если автоматически не получилось — просто нажмите нужную кнопку скачивания на странице ниже левой кнопкой мыши: файл будет установлен в выбранный аккаунт."
-            });
-            top.Controls.Add(lblStatus);
-
-            Controls.Add(web);
-            Controls.Add(top);
-
-            btnBrowse.Click += (s, e) => BrowseFolder();
-            btnOpenCfg.Click += (s, e) => OpenCfg();
-            btnAuto.Click += async (s, e) => await AutoDownload();
-            btnRestore.Click += (s, e) => RestoreBackup();
-            Load += async (s, e) => { LoadAccounts(); await InitWeb(); };
+            BackColor = Color.FromArgb(13, 15, 20);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            Controls.Add(ui);
+            Load += async (s, e) => await InitAsync();
+            FormClosed += (s, e) => site?.Dispose();
         }
 
-        // ---------------- Steam accounts ----------------
-
-        void LoadAccounts()
+        protected override void OnHandleCreated(EventArgs e)
         {
-            cbAccount.Items.Clear();
-            try
-            {
-                string steam = Steam.FindSteamPath();
-                if (steam == null)
-                {
-                    SetStatus("Steam не найден. Укажите папку cfg вручную.", true);
-                    return;
-                }
-                foreach (var a in Steam.GetAccounts(steam)) cbAccount.Items.Add(a);
-                if (cbAccount.Items.Count > 0) cbAccount.SelectedIndex = 0;
-                else SetStatus("В " + steam + "\\userdata нет аккаунтов.", true);
-            }
-            catch (Exception ex) { SetStatus("Ошибка поиска аккаунтов: " + ex.Message, true); }
+            base.OnHandleCreated(e);
+            try { int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)); } catch { } // dark title bar
         }
 
-        string TargetCfg()
-        {
-            if (cbAccount.SelectedItem is SteamAccount a) return a.CfgPath;
-            return manualCfgPath;
-        }
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-        void BrowseFolder()
-        {
-            using (var d = new FolderBrowserDialog { Description = "Выберите папку ...\\userdata\\<ID>\\570\\remote\\cfg" })
-            {
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                manualCfgPath = d.SelectedPath;
-                var acc = new SteamAccount { AccountId = "вручную", PersonaName = d.SelectedPath, CfgPath = d.SelectedPath, HasDota = true };
-                cbAccount.Items.Insert(0, acc);
-                cbAccount.SelectedIndex = 0;
-            }
-        }
+        // ---------------------------------------------------------------- init
 
-        void OpenCfg()
+        async Task InitAsync()
         {
-            string cfg = TargetCfg();
-            if (cfg == null) return;
-            Directory.CreateDirectory(cfg);
-            Process.Start("explorer.exe", "\"" + cfg + "\"");
-        }
-
-        // ---------------- WebView ----------------
-
-        async Task InitWeb()
-        {
+            CoreWebView2Environment env;
             try
             {
                 string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "D2PTGridInstaller", "WebView2");
-                var env = await CoreWebView2Environment.CreateAsync(null, dataDir);
-                await web.EnsureCoreWebView2Async(env);
+                var opts = new CoreWebView2EnvironmentOptions(
+                    "--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion");
+                env = await CoreWebView2Environment.CreateAsync(null, dataDir, opts);
+                await ui.EnsureCoreWebView2Async(env);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this,
-                    "Не удалось запустить встроенный браузер (Microsoft Edge WebView2).\n" +
-                    "Установите WebView2 Runtime: https://go.microsoft.com/fwlink/p/?LinkId=2124703\n\n" + ex.Message,
-                    "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    "Не удалось запустить Microsoft Edge WebView2.\nУстановите WebView2 Runtime: https://go.microsoft.com/fwlink/p/?LinkId=2124703\n\n" + ex.Message,
+                    "D2PT Hero Grid", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Close();
                 return;
             }
-            web.CoreWebView2.DownloadStarting += OnDownloadStarting;
-            web.CoreWebView2.NavigationCompleted += (s, e) => SetStatus(e.IsSuccess ? "Страница загружена. Выберите аккаунт и сетку." : "Не удалось открыть страницу.", !e.IsSuccess);
-            web.CoreWebView2.Navigate(PageUrl);
+
+            var core = ui.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.WebMessageReceived += (s, e) => OnUiMessage(e.TryGetWebMessageAsString());
+            core.NavigateToString(LoadUiHtml());
+
+            // hidden browser with the D2PT page
+            site = new SiteForm();
+            site.Show();
+            await site.Web.EnsureCoreWebView2Async(env);
+            site.Web.CoreWebView2.DownloadStarting += OnDownloadStarting;
+            site.Web.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; site.Web.CoreWebView2.Navigate(e.Uri); };
+            site.Web.CoreWebView2.NavigationCompleted += (s, e) =>
+            {
+                siteReady = e.IsSuccess;
+                if (downloadDone == null)
+                    Status(e.IsSuccess ? "Готово к установке. Выберите аккаунт и сетку." : "Не удалось открыть dota2protracker.com — проверьте интернет.",
+                           e.IsSuccess ? "ok" : "err");
+            };
+            site.Web.CoreWebView2.Navigate(PageUrl);
         }
 
-        string SelectedOption() => Options[Array.FindIndex(rbOptions, r => r.Checked)];
-
-        async Task AutoDownload()
+        static string LoadUiHtml()
         {
-            if (web.CoreWebView2 == null) return;
-            if (TargetCfg() == null) { SetStatus("Сначала выберите аккаунт Steam.", true); return; }
+            var asm = Assembly.GetExecutingAssembly();
+            string name = asm.GetManifestResourceNames().First(n => n.EndsWith("ui.html"));
+            using (var r = new StreamReader(asm.GetManifestResourceStream(name)))
+                return r.ReadToEnd();
+        }
 
-            pendingOption = SelectedOption();
-            downloadSeen = false;
-            SetStatus("Ищу кнопку «" + pendingOption + "» на странице…", false);
+        // ---------------------------------------------------------------- UI bridge
 
-            await web.CoreWebView2.ExecuteScriptAsync(BuildClickScript(pendingOption));
+        void Post(object msg) => ui.CoreWebView2?.PostWebMessageAsString(JsonSerializer.Serialize(msg));
 
-            for (int i = 0; i < 40 && !downloadSeen; i++) await Task.Delay(250);
-            if (!downloadSeen)
+        void Status(string text, string kind = "", bool showSite = false) => Post(new { type = "status", text, kind, showSite });
+
+        void Busy(bool value) => Post(new { type = "busy", value });
+
+        async void OnUiMessage(string raw)
+        {
+            JsonElement m;
+            try { m = JsonDocument.Parse(raw).RootElement; } catch { return; }
+            string type = m.GetProperty("type").GetString();
+            SteamAccount acc = null;
+            if (m.TryGetProperty("account", out var a) && a.ValueKind == JsonValueKind.String)
+                acc = AllAccounts().FirstOrDefault(x => x.AccountId == a.GetString());
+
+            switch (type)
             {
-                string r = "";
-                try { r = JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync("String(window.__d2ptResult || '')")) ?? ""; } catch { }
-                SetStatus("Автоматически скачать не вышло (" + r + "). Нажмите кнопку скачивания «" + pendingOption + "» на странице вручную.", true);
+                case "ready":
+                case "refresh":
+                    LoadAccounts();
+                    break;
+                case "browse":
+                    BrowseFolder();
+                    break;
+                case "folder":
+                    if (acc != null) { Directory.CreateDirectory(acc.CfgPath); Process.Start("explorer.exe", "\"" + acc.CfgPath + "\""); }
+                    break;
+                case "restore":
+                    if (acc != null) RestoreBackup(acc);
+                    break;
+                case "showSite":
+                    site?.Reveal();
+                    break;
+                case "install":
+                    if (acc != null) await InstallFromSite(acc, m.GetProperty("option").GetString());
+                    break;
             }
         }
 
-        // Best-effort page automation: clicks the download control for the chosen grid
-        // exactly as a user's left click would (the site only allows downloads by click).
+        IEnumerable<SteamAccount> AllAccounts() => manualAccounts.Concat(accounts);
+
+        void LoadAccounts(string select = null)
+        {
+            try { accounts = Steam.GetAccounts(Steam.FindSteamPath()); }
+            catch (Exception ex) { accounts = new List<SteamAccount>(); Status("Ошибка поиска аккаунтов: " + ex.Message, "err"); }
+
+            var list = AllAccounts().Select(x => new
+            {
+                id = x.AccountId,
+                name = string.IsNullOrEmpty(x.PersonaName) ? "Аккаунт " + x.AccountId : x.PersonaName,
+                login = x.AccountName,
+                hasDota = x.HasDota,
+                cfg = x.CfgPath,
+                avatar = AvatarDataUri(x.AvatarPath),
+                current = FileDate(Path.Combine(x.CfgPath, ConfigName)),
+                backup = FileDate(Path.Combine(x.CfgPath, BackupName)),
+            }).ToList();
+            Post(new { type = "accounts", accounts = list, select });
+        }
+
+        static string FileDate(string path) => File.Exists(path) ? File.GetLastWriteTime(path).ToString("dd.MM.yyyy HH:mm") : null;
+
+        static string AvatarDataUri(string path)
+        {
+            try { return path != null ? "data:image/png;base64," + Convert.ToBase64String(File.ReadAllBytes(path)) : null; }
+            catch { return null; }
+        }
+
+        void BrowseFolder()
+        {
+            using (var d = new FolderBrowserDialog { Description = "Папка ...\\userdata\\<ID>\\570\\remote\\cfg", UseDescriptionForTitle = true })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string id = "custom" + (manualAccounts.Count + 1);
+                manualAccounts.Insert(0, new SteamAccount { AccountId = id, PersonaName = "Своя папка", AccountName = d.SelectedPath, CfgPath = d.SelectedPath, HasDota = true });
+                LoadAccounts(id);
+            }
+        }
+
+        // ---------------------------------------------------------------- download via hidden site
+
+        async Task InstallFromSite(SteamAccount acc, string option)
+        {
+            if (downloadDone != null) return;
+            Busy(true);
+            try
+            {
+                Status("Загрузка D2PT…", "work");
+                for (int i = 0; i < 60 && !siteReady; i++) await Task.Delay(250);
+                if (!siteReady)
+                {
+                    site.Web.CoreWebView2.Navigate(PageUrl);
+                    for (int i = 0; i < 80 && !siteReady; i++) await Task.Delay(250);
+                    if (!siteReady) { Status("Сайт dota2protracker.com не отвечает. Проверьте интернет и попробуйте ещё раз.", "err"); return; }
+                }
+
+                pendingAccount = acc;
+                pendingOption = option;
+                downloadDone = new TaskCompletionSource<bool>();
+                Status("Скачиваю «" + option + "»…", "work");
+
+                await site.Web.CoreWebView2.ExecuteScriptAsync(BuildClickScript(option));
+
+                var finished = await Task.WhenAny(downloadDone.Task, Task.Delay(TimeSpan.FromSeconds(25)));
+                if (finished != downloadDone.Task)
+                {
+                    string r = "";
+                    try { r = JsonSerializer.Deserialize<string>(await site.Web.CoreWebView2.ExecuteScriptAsync("String(window.__d2ptResult || '')")) ?? ""; } catch { }
+                    Status("Не удалось скачать автоматически" + (r != "" ? " (" + r + ")" : "") +
+                           ". Можно открыть сайт и нажать кнопку скачивания самому.", "err", showSite: true);
+                }
+            }
+            finally
+            {
+                downloadDone = null;
+                Busy(false);
+            }
+        }
+
+        // Clicks the download control for the chosen grid on the page, the same way a user's left click does
+        // (the site only allows the download through a real click on the page).
         static string BuildClickScript(string option)
         {
             string opt = JsonSerializer.Serialize(option.ToLowerInvariant());
@@ -176,14 +238,18 @@ namespace D2PTGridInstaller
   const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const sel = 'button, a, [role=button], [role=tab], label, input[type=radio], input[type=button], option, li, div[onclick], span';
-  const all = () => Array.from(document.querySelectorAll(sel)).filter(visible);
   const txt = el => norm(el.innerText || el.value || el.getAttribute('aria-label') || el.title);
   const isDl = el => /download|скачать/.test(txt(el)) && !/upload|merge/.test(txt(el));
+  const isBtn = e => e.tagName === 'BUTTON' || e.tagName === 'A' || e.getAttribute('role') === 'button';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const all = () => Array.from(document.querySelectorAll(sel)).filter(visible);
+
+  // the page may still be rendering: wait until any download control exists
+  for (let i = 0; i < 40 && !all().some(isDl); i++) await sleep(250);
 
   // 1) a download control that mentions the option itself
-  let el = all().find(e => isDl(e) && txt(e).includes(opt) && (e.tagName === 'BUTTON' || e.tagName === 'A'));
-  if (el) { el.click(); return 'clicked combined button'; }
+  let el = all().find(e => isDl(e) && txt(e).includes(opt) && isBtn(e));
+  if (el) { el.click(); return 'кнопка с названием сетки'; }
 
   // 2) a <select> with that option
   for (const s of document.querySelectorAll('select')) {
@@ -196,10 +262,10 @@ namespace D2PTGridInstaller
   if (cands.length) {
     const c = cands[0];
     (c.closest('button, a, [role=tab], [role=button], label') || c).click();
-    await sleep(800);
+    await sleep(900);
   }
-  // 4) a download control (prefer one inside the same section as the option)
-  const dls = all().filter(e => isDl(e) && (e.tagName === 'BUTTON' || e.tagName === 'A' || e.getAttribute('role') === 'button'));
+  // 4) a download control (prefer one inside the same block as the option)
+  const dls = all().filter(e => isDl(e) && isBtn(e));
   if (!dls.length) return 'кнопка Download не найдена';
   let best = dls[0];
   if (cands.length) {
@@ -210,45 +276,39 @@ namespace D2PTGridInstaller
     }
   }
   best.click();
-  return cands.length ? 'clicked option + download' : 'опция не найдена, нажата общая кнопка Download';
+  return cands.length ? 'вкладка + Download' : 'сетка «' + opt + '» не найдена на странице';
 })().then(r => window.__d2ptResult = r, e => window.__d2ptResult = 'ошибка: ' + e);";
         }
 
         void OnDownloadStarting(object sender, CoreWebView2DownloadStartingEventArgs e)
         {
-            downloadSeen = true;
-            string cfg = TargetCfg();
-            if (cfg == null)
-            {
-                e.Cancel = true;
-                SetStatus("Сначала выберите аккаунт Steam, потом скачивайте.", true);
-                return;
-            }
+            // When the site is shown to the user, accept their manual click for the selected/first account.
+            var acc = pendingAccount ?? AllAccounts().FirstOrDefault(a => a.HasDota);
+            string label = pendingOption ?? Path.GetFileNameWithoutExtension(e.ResultFilePath ?? "hero grid");
+            var done = downloadDone;
+            pendingAccount = null; pendingOption = null;
+
+            if (acc == null) { e.Cancel = true; return; }
 
             string tempDir = Path.Combine(Path.GetTempPath(), "D2PTGridInstaller");
             Directory.CreateDirectory(tempDir);
             string tmp = Path.Combine(tempDir, "download_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".json");
-            string suggested = Path.GetFileName(e.ResultFilePath ?? "");
-
             e.ResultFilePath = tmp;
-            e.Handled = true; // hide Edge download bubble
-            var op = e.DownloadOperation;
-            string label = pendingOption ?? suggested;
-            pendingOption = null;
-            SetStatus("Скачивание: " + suggested + " …", false);
+            e.Handled = true;
 
+            var op = e.DownloadOperation;
             op.StateChanged += (s, _) =>
             {
                 if (op.State == CoreWebView2DownloadState.Completed)
-                    BeginInvoke(new Action(() => Install(tmp, cfg, label)));
+                    BeginInvoke(new Action(() => { Install(tmp, acc, label); done?.TrySetResult(true); }));
                 else if (op.State == CoreWebView2DownloadState.Interrupted)
-                    BeginInvoke(new Action(() => SetStatus("Скачивание прервано: " + op.InterruptReason, true)));
+                    BeginInvoke(new Action(() => { Status("Скачивание прервано: " + op.InterruptReason, "err"); done?.TrySetResult(false); }));
             };
         }
 
-        // ---------------- Install / backup ----------------
+        // ---------------------------------------------------------------- install / backup
 
-        void Install(string downloaded, string cfg, string label)
+        void Install(string downloaded, SteamAccount acc, string label)
         {
             try
             {
@@ -259,62 +319,78 @@ namespace D2PTGridInstaller
                         throw new Exception("скачанный файл не похож на hero grid (нет поля \"configs\")");
                 }
 
-                if (Process.GetProcessesByName("dota2").Length > 0)
-                {
-                    var r = MessageBox.Show(this,
-                        "Dota 2 сейчас запущена — она может перезаписать файл при выходе.\nВсё равно установить? (после установки перезапустите Dota 2)",
-                        "Dota 2 запущена", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                    if (r != DialogResult.Yes) { SetStatus("Установка отменена.", true); return; }
-                }
-
+                string cfg = acc.CfgPath;
                 Directory.CreateDirectory(cfg);
                 string target = Path.Combine(cfg, ConfigName);
-                string backupInfo = "предыдущего файла не было";
 
                 if (File.Exists(target))
                 {
-                    // 1) as in the site instructions: hero_grid_config_backup.json next to the config
-                    string backup = Path.Combine(cfg, BackupName);
-                    File.Copy(target, backup, true);
-                    // 2) plus a dated copy that is never overwritten
+                    // as in the site instructions: hero_grid_config_backup.json next to the config
+                    File.Copy(target, Path.Combine(cfg, BackupName), true);
+                    // plus a dated copy that is never overwritten
                     string archDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                                                  "D2PT Hero Grid Backups", new DirectoryInfo(cfg).Parent?.Parent?.Parent?.Name ?? "account");
+                                                  "D2PT Hero Grid Backups", acc.AccountId);
                     Directory.CreateDirectory(archDir);
-                    string arch = Path.Combine(archDir, "hero_grid_config_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + ".json");
-                    File.Copy(target, arch, true);
-                    backupInfo = "бэкап: " + backup + "\nи копия: " + arch;
+                    File.Copy(target, Path.Combine(archDir, "hero_grid_config_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + ".json"), true);
                 }
 
                 File.Copy(downloaded, target, true);
                 try { File.Delete(downloaded); } catch { }
 
-                SetStatus("Готово: «" + label + "» установлена в " + target + ". Перезапустите Dota 2.", false);
-                MessageBox.Show(this, "Сетка «" + label + "» установлена:\n" + target + "\n\n" + backupInfo + "\n\nЗапустите или перезапустите Dota 2.",
-                    "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                string who = string.IsNullOrEmpty(acc.PersonaName) ? acc.AccountId : acc.PersonaName;
+                Status("Сетка «" + label + "» установлена для " + who + ". Старая сохранена в бэкап. " +
+                       (Process.GetProcessesByName("dota2").Length > 0 ? "Dota 2 запущена — перезапустите её." : "Запустите Dota 2."), "ok");
+                LoadAccounts(acc.AccountId);
+                site?.Conceal();
             }
             catch (Exception ex)
             {
-                SetStatus("Ошибка установки: " + ex.Message, true);
-                MessageBox.Show(this, "Ошибка установки: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Status("Ошибка установки: " + ex.Message, "err");
             }
         }
 
-        void RestoreBackup()
+        void RestoreBackup(SteamAccount acc)
         {
-            string cfg = TargetCfg();
-            if (cfg == null) return;
-            string backup = Path.Combine(cfg, BackupName);
-            if (!File.Exists(backup)) { SetStatus("Бэкап не найден: " + backup, true); return; }
-            if (MessageBox.Show(this, "Вернуть " + BackupName + " вместо текущего " + ConfigName + "?", "Восстановление",
+            string backup = Path.Combine(acc.CfgPath, BackupName);
+            if (!File.Exists(backup)) { Status("Бэкап не найден.", "err"); return; }
+            if (MessageBox.Show(this, "Вернуть предыдущую сетку из бэкапа?", "D2PT Hero Grid",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            File.Copy(backup, Path.Combine(cfg, ConfigName), true);
-            SetStatus("Восстановлено из бэкапа. Перезапустите Dota 2.", false);
+            File.Copy(backup, Path.Combine(acc.CfgPath, ConfigName), true);
+            Status("Предыдущая сетка восстановлена. Перезапустите Dota 2.", "ok");
+            LoadAccounts(acc.AccountId);
+        }
+    }
+
+    /// <summary>Window holding the D2PT page. Kept off-screen; shown only if the user asks for it.</summary>
+    public class SiteForm : Form
+    {
+        public readonly WebView2 Web = new WebView2 { Dock = DockStyle.Fill };
+
+        public SiteForm()
+        {
+            Text = "dota2protracker.com — нажмите кнопку скачивания";
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Size = new Size(1200, 850);
+            Location = new Point(-20000, -20000);
+            Controls.Add(Web);
+            FormClosing += (s, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Conceal(); } };
         }
 
-        void SetStatus(string text, bool error)
+        protected override bool ShowWithoutActivation => true;
+
+        public void Reveal()
         {
-            lblStatus.Text = text;
-            lblStatus.ForeColor = error ? Color.DarkRed : Color.DarkGreen;
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
+            ShowInTaskbar = true;
+            Activate();
+        }
+
+        public void Conceal()
+        {
+            Location = new Point(-20000, -20000);
+            ShowInTaskbar = false;
         }
     }
 }

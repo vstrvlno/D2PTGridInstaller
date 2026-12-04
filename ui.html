@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>D2PT Hero Grid</title>
+<style>
+  :root {
+    --bg: #0d0f14;
+    --panel: #151922;
+    --panel2: #1b202b;
+    --line: #262c3a;
+    --text: #e8ebf2;
+    --muted: #8a93a6;
+    --red: #e0473a;
+    --ok: #3fbf7f;
+    --err: #ff6b5e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    background:
+      radial-gradient(1200px 500px at 15% -10%, rgba(224,71,58,.18), transparent 60%),
+      radial-gradient(900px 500px at 110% 10%, rgba(120,80,255,.12), transparent 60%),
+      var(--bg);
+    color: var(--text);
+    user-select: none;
+    overflow: hidden;
+  }
+  .app { height: 100%; display: flex; flex-direction: column; padding: 28px 32px 20px; gap: 22px; }
+
+  header { display: flex; align-items: center; gap: 14px; }
+  .logo {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: linear-gradient(135deg, #ff5a45, #8e1c14);
+    display: grid; place-items: center; box-shadow: 0 6px 24px rgba(224,71,58,.35);
+  }
+  h1 { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 22px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+  .section-title { font-size: 12px; text-transform: uppercase; letter-spacing: 1.4px; color: var(--muted); margin: 0 0 10px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  .link { color: var(--muted); cursor: pointer; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12.5px; }
+  .link:hover { color: var(--text); }
+
+  /* accounts */
+  .accounts { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+  .accounts::-webkit-scrollbar { height: 6px; } .accounts::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+  .acc {
+    flex: 0 0 auto; min-width: 230px; display: flex; gap: 12px; align-items: center;
+    padding: 12px 14px; border-radius: 14px; background: var(--panel); border: 1.5px solid var(--line);
+    cursor: pointer; transition: .15s;
+  }
+  .acc:hover { background: var(--panel2); }
+  .acc.sel { border-color: var(--red); background: linear-gradient(180deg, rgba(224,71,58,.12), rgba(224,71,58,.04)); }
+  .acc.nodota { opacity: .55; }
+  .avatar { width: 42px; height: 42px; border-radius: 10px; background: #2a3040 center/cover; flex: 0 0 auto; display: grid; place-items: center; font-weight: 700; color: var(--muted); }
+  .acc .name { font-weight: 600; font-size: 14.5px; white-space: nowrap; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+  .acc .meta { color: var(--muted); font-size: 12px; margin-top: 2px; white-space: nowrap; }
+
+  /* grids */
+  .grids { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .card {
+    position: relative; padding: 20px 18px 18px; border-radius: 16px; background: var(--panel);
+    border: 1.5px solid var(--line); cursor: pointer; transition: .18s; overflow: hidden;
+  }
+  .card::before { content: ""; position: absolute; inset: 0; background: var(--g); opacity: .0; transition: .18s; }
+  .card:hover { transform: translateY(-2px); background: var(--panel2); }
+  .card.sel { border-color: var(--c); box-shadow: 0 10px 30px -10px var(--c); }
+  .card.sel::before { opacity: .14; }
+  .card > * { position: relative; }
+  .icon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--g); margin-bottom: 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; font-weight: 650; }
+  .card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  .check { position: absolute; top: 14px; right: 14px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; transition: .15s; }
+  .card.sel .check { background: var(--c); border-color: var(--c); }
+  .card .check svg { opacity: 0; } .card.sel .check svg { opacity: 1; }
+
+  .c1 { --c: #ff8a3d; --g: linear-gradient(135deg, #ff8a3d, #c43d12); }
+  .c2 { --c: #3fd68b; --g: linear-gradient(135deg, #3fd68b, #11804b); }
+  .c3 { --c: #9b7bff; --g: linear-gradient(135deg, #9b7bff, #4b2ac2); }
+
+  /* action */
+  .action { display: flex; align-items: center; gap: 14px; }
+  .btn {
+    border: 0; border-radius: 12px; padding: 14px 26px; font: inherit; font-weight: 650; font-size: 15px; cursor: pointer;
+    color: white; background: linear-gradient(135deg, #ff5a45, #b8261a); box-shadow: 0 8px 26px -8px rgba(224,71,58,.7);
+    display: inline-flex; align-items: center; gap: 10px; transition: .15s;
+  }
+  .btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
+  .btn:disabled { filter: grayscale(.7) brightness(.7); cursor: default; transform: none; }
+  .btn.ghost { background: var(--panel); border: 1.5px solid var(--line); box-shadow: none; color: var(--text); font-weight: 550; padding: 13px 18px; }
+  .btn.ghost:hover { background: var(--panel2); }
+  .spinner { width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,.35); border-top-color: white; border-radius: 50%; animation: spin .8s linear infinite; display: none; }
+  .busy .spinner { display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .status {
+    margin-top: auto; padding: 12px 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
+    font-size: 13.5px; color: var(--muted); display: flex; gap: 10px; align-items: center; min-height: 46px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
+  .status.ok { color: var(--text); } .status.ok .dot { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  .status.err { color: var(--text); } .status.err .dot { background: var(--err); box-shadow: 0 0 10px var(--err); }
+  .status.work .dot { background: #f5b942; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .status .extra { margin-left: auto; }
+
+  .info { display: flex; gap: 18px; color: var(--muted); font-size: 12.5px; }
+  .info b { color: var(--text); font-weight: 550; }
+  .empty { color: var(--muted); font-size: 13.5px; padding: 14px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </div>
+    <div>
+      <h1>D2PT Hero Grid</h1>
+      <div class="sub">Свежие мета-сетки героев от Dota 2 Pro Tracker — в один клик</div>
+    </div>
+  </header>
+
+  <div>
+    <div class="section-title"><span>Аккаунт Steam</span><span><span class="link" id="browse">Указать папку вручную</span> &nbsp;·&nbsp; <span class="link" id="refresh">Обновить</span></span></div>
+    <div class="accounts" id="accounts"><div class="empty">Поиск аккаунтов…</div></div>
+  </div>
+
+  <div>
+    <div class="section-title"><span>Сетка героев</span></div>
+    <div class="grids">
+      <div class="card c1 sel" data-opt="Most Played">
+        <div class="check"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="4"><path d="M5 12l5 5 9-10"/></svg></div>
+        <div class="icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="white"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-6 1-9.5z"/></svg></div>
+        <h3>Most Played</h3>
+        <p>Герои, которых чаще всего берут на каждой позиции.</p>
+      </div>
+      <div class="card c2" data-opt="High Winrate">
+        <div class="check"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="4"><path d="M5 12l5 5 9-10"/></svg></div>
+        <div class="icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></div>
+        <h3>High Winrate</h3>
+        <p>Герои с самым высоким процентом побед.</p>
+      </div>
+      <div class="card c3" data-opt="D2PT Rating">
+        <div class="check"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="4"><path d="M5 12l5 5 9-10"/></svg></div>
+        <div class="icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="white"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg></div>
+        <h3>D2PT Rating</h3>
+        <p>Собственный рейтинг D2PT: баланс популярности и винрейта.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="action">
+    <button class="btn" id="install"><span class="spinner"></span><span id="installText">Установить сетку</span></button>
+    <button class="btn ghost" id="restore">Восстановить бэкап</button>
+    <button class="btn ghost" id="folder">Открыть папку</button>
+    <div class="info" id="info"></div>
+  </div>
+
+  <div class="status" id="status"><span class="dot"></span><span id="statusText">Подключение к D2PT…</span><span class="extra"></span></div>
+</div>
+
+<script>
+  const send = (type, data) => window.chrome.webview.postMessage(JSON.stringify(Object.assign({ type }, data || {})));
+  let accounts = [], selAcc = null, selOpt = 'Most Played', busy = false;
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function renderAccounts() {
+    const box = $('accounts');
+    if (!accounts.length) { box.innerHTML = '<div class="empty">Аккаунты Steam не найдены — укажите папку вручную.</div>'; return; }
+    box.innerHTML = accounts.map(a => `
+      <div class="acc ${a.id === selAcc ? 'sel' : ''} ${a.hasDota ? '' : 'nodota'}" data-id="${esc(a.id)}" title="${esc(a.cfg)}">
+        <div class="avatar" style="${a.avatar ? `background-image:url('${a.avatar}')` : ''}">${a.avatar ? '' : esc((a.name || '?')[0].toUpperCase())}</div>
+        <div><div class="name">${esc(a.name)}</div><div class="meta">${esc(a.login ? a.login + ' · ' : '')}ID ${esc(a.id)}${a.hasDota ? '' : ' · нет Dota 2'}</div></div>
+      </div>`).join('');
+    box.querySelectorAll('.acc').forEach(el => el.onclick = () => { if (busy) return; selAcc = el.dataset.id; renderAccounts(); renderInfo(); });
+  }
+
+  function renderInfo() {
+    const a = accounts.find(x => x.id === selAcc);
+    $('info').innerHTML = a ? `<span>Сетка: <b>${esc(a.current || 'нет')}</b></span><span>Бэкап: <b>${esc(a.backup || 'нет')}</b></span>` : '';
+    $('restore').disabled = !a || !a.backup || busy;
+    $('folder').disabled = !a || busy;
+    $('install').disabled = !a || busy;
+  }
+
+  document.querySelectorAll('.card').forEach(el => el.onclick = () => {
+    if (busy) return;
+    document.querySelectorAll('.card').forEach(c => c.classList.toggle('sel', c === el));
+    selOpt = el.dataset.opt;
+  });
+
+  $('install').onclick = () => send('install', { account: selAcc, option: selOpt });
+  $('restore').onclick = () => send('restore', { account: selAcc });
+  $('folder').onclick  = () => send('folder', { account: selAcc });
+  $('browse').onclick  = () => send('browse');
+  $('refresh').onclick = () => send('refresh');
+
+  function setStatus(text, kind, extra) {
+    $('status').className = 'status ' + (kind || '');
+    $('statusText').textContent = text;
+    $('status').querySelector('.extra').innerHTML = extra || '';
+    const s = $('status').querySelector('#showSite'); if (s) s.onclick = () => send('showSite');
+  }
+
+  window.chrome.webview.addEventListener('message', ev => {
+    const m = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+    if (m.type === 'accounts') {
+      accounts = m.accounts || [];
+      if (m.select) selAcc = m.select;
+      if (!accounts.find(a => a.id === selAcc)) selAcc = (accounts.find(a => a.hasDota) || accounts[0] || {}).id || null;
+      renderAccounts(); renderInfo();
+    } else if (m.type === 'status') {
+      setStatus(m.text, m.kind, m.showSite ? '<span class="link" id="showSite">Показать сайт</span>' : '');
+    } else if (m.type === 'busy') {
+      busy = m.value;
+      document.querySelector('.action').classList.toggle('busy', busy);
+      $('install').classList.toggle('busy', busy);
+      $('installText').textContent = busy ? 'Устанавливаю…' : 'Установить сетку';
+      renderInfo();
+    }
+  });
+
+  send('ready');
+</script>
+</body>
+</html>

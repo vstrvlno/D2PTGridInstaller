@@ -15,6 +15,7 @@ namespace D2PTGridInstaller
         public string CfgPath;        // ...\userdata\<id>\570\remote\cfg
         public bool HasDota;
         public DateTime LastUsed;
+        public string AvatarPath;     // Steam\config\avatarcache\<steamid64>.png
 
         public override string ToString()
         {
@@ -79,6 +80,8 @@ namespace D2PTGridInstaller
                     HasDota = Directory.Exists(Path.Combine(dir, "570")),
                     LastUsed = Directory.GetLastWriteTime(dir),
                 };
+                string avatar = Path.Combine(steamPath, "config", "avatarcache", (ulong.Parse(id) + SteamId64Base) + ".png");
+                if (File.Exists(avatar)) acc.AvatarPath = avatar;
                 if (names.TryGetValue(id, out var n))
                 {
                     acc.PersonaName = n.Item1;

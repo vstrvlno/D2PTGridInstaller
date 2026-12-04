@@ -5,7 +5,7 @@
 
 ## Скачать
 
-Раздел **[Releases](../../releases/latest)** → `D2PTGridInstaller.exe`.
+Прямая ссылка: https://github.com/vstrvlno/D2PTGridInstaller/raw/main/D2PTGridInstaller.exe
 
 ## Что делает
 
